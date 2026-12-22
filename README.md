@@ -41,7 +41,7 @@ See the [Geocoder PHP README file](https://github.com/geocoder-php/Geocoder/blob
 Pass these with `withData()`:
 
 - `type` (forward and reverse): a `Geocoder\Provider\Geoapify\Enum\Type` case or its value. `building` only works with reverse queries.
-- `filter` (forward): restricts the results, for example `countrycode:fr,be` or `circle:2.35,48.85,5000`. Query bounds are sent as a `rect` filter, unless your own filter already contains one.
+- `filter` (forward): restricts the results, for example `countrycode:fr,be` or `circle:2.35,48.85,5000`. Query bounds are sent as a `rect` filter, unless your own filter already contains one. Bounds crossing the 180th meridian throw an `InvalidArgument` exception, because Geoapify does not support them.
 - `bias` (forward): favours some results without excluding the others, for example `proximity:2.35,48.85`.
 
 ```php
@@ -57,7 +57,7 @@ See the [Geoapify documentation](https://apidocs.geoapify.com/docs/geocoding/for
 
 ### API key in error messages
 
-Geoapify expects the API key in the URL, and the message of Geocoder's `InvalidServerResponse` exception contains that URL. Do not show these messages to your users, and mask them in your logs.
+Geoapify expects the API key in the URL. The provider masks it in the messages of its own exceptions, but exceptions thrown by your HTTP client, such as network errors, may still contain the full URL.
 
 ### Attribution
 

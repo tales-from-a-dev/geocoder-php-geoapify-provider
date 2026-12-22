@@ -18,6 +18,7 @@ use Geocoder\Query\GeocodeQuery;
 use Geocoder\Query\Query;
 use Geocoder\Query\ReverseQuery;
 use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
 
 final class Geoapify extends AbstractHttpProvider
 {
@@ -53,7 +54,7 @@ final class Geoapify extends AbstractHttpProvider
             'lang' => $this->getLanguage($query),
             'type' => $type?->value,
             'filter' => $this->getFilter($query),
-            'bias' => $query->getData('bias'),
+            'bias' => $this->getStringOption($query, 'bias'),
         ]);
     }
 
@@ -75,40 +76,76 @@ final class Geoapify extends AbstractHttpProvider
         return self::PROVIDER_NAME;
     }
 
+    protected function getParsedResponse(RequestInterface $request): string
+    {
+        try {
+            return parent::getParsedResponse($request);
+        } catch (InvalidServerResponse $e) {
+            // Not chained as previous: the original message contains the API key
+            throw new InvalidServerResponse($this->maskApiKey($e->getMessage()), $e->getCode());
+        }
+    }
+
+    private function maskApiKey(string $text): string
+    {
+        return str_replace(rawurlencode($this->apiKey), '[apikey]', $text);
+    }
+
     private function getType(Query $query): ?Type
     {
         $type = $query->getData('type');
-        if (null === $type || $type instanceof Type) {
+        if ($type instanceof Type) {
             return $type;
         }
 
-        return Type::tryFrom((string) $type) ?? throw new InvalidArgument(\sprintf('The "%s" type is not supported by the Geoapify provider.', $type));
+        $type = $this->getStringOption($query, 'type');
+        if (null === $type) {
+            return null;
+        }
+
+        return Type::tryFrom($type) ?? throw new InvalidArgument(\sprintf('The "%s" type is not supported by the Geoapify provider.', $type));
+    }
+
+    private function getStringOption(Query $query, string $name): ?string
+    {
+        $value = $query->getData($name);
+        if (null === $value || '' === $value) {
+            return null;
+        }
+
+        if (!\is_string($value)) {
+            throw new InvalidArgument(\sprintf('The "%s" option must be a string, "%s" given.', $name, get_debug_type($value)));
+        }
+
+        return $value;
     }
 
     private function getLanguage(Query $query): ?string
     {
-        $locale = $query->getLocale();
-        if (null === $locale || '' === $locale) {
-            return null;
-        }
+        $locale = $query->getLocale() ?? '';
+        $language = strtolower(substr($locale, 0, strcspn($locale, '_-.@')));
 
-        return strtolower(substr($locale, 0, strcspn($locale, '_-')));
+        return '' === $language ? null : $language;
     }
 
     private function getFilter(GeocodeQuery $query): ?string
     {
-        $filter = $query->getData('filter');
+        $filter = $this->getStringOption($query, 'filter');
         $bounds = $query->getBounds();
         if (null === $bounds) {
             return $filter;
         }
 
-        $filters = null === $filter || '' === $filter ? [] : explode('|', $filter);
+        $filters = null === $filter ? [] : explode('|', $filter);
         foreach ($filters as $item) {
             // Geoapify accepts only one filter of each kind
             if (str_starts_with($item, 'rect:')) {
                 return $filter;
             }
+        }
+
+        if ($bounds->getWest() > $bounds->getEast()) {
+            throw new InvalidArgument('The Geoapify provider does not support bounds crossing the 180th meridian.');
         }
 
         $filters[] = \sprintf('rect:%F,%F,%F,%F', $bounds->getWest(), $bounds->getSouth(), $bounds->getEast(), $bounds->getNorth());
@@ -130,53 +167,82 @@ final class Geoapify extends AbstractHttpProvider
 
         $json = json_decode($this->getUrlContents($url));
         if (!$json instanceof \stdClass || !\is_array($json->results ?? null)) {
-            throw InvalidServerResponse::create($url);
+            throw InvalidServerResponse::create($this->maskApiKey($url));
         }
 
-        return new AddressCollection(array_map($this->jsonResultToLocation(...), $json->results));
+        $addresses = [];
+        foreach ($json->results as $result) {
+            if (!$result instanceof \stdClass) {
+                throw InvalidServerResponse::create($this->maskApiKey($url));
+            }
+
+            $addresses[] = $this->jsonResultToLocation($result);
+        }
+
+        return new AddressCollection($addresses);
     }
 
     private function jsonResultToLocation(\stdClass $result): GeoapifyAddress
     {
+        $countryCode = $this->toString($result->country_code ?? null);
+
         $builder = new AddressBuilder($this->getName());
         $builder
-            ->setStreetNumber($result->housenumber ?? null)
-            ->setStreetName($result->street ?? null)
-            ->setPostalCode($result->postcode ?? null)
-            ->setLocality($result->city ?? null)
-            ->setSubLocality($result->suburb ?? $result->district ?? null)
-            ->setCountry($result->country ?? null)
-            ->setCountryCode(isset($result->country_code) ? strtoupper($result->country_code) : null)
-            ->setTimezone($result->timezone->name ?? null)
+            ->setStreetNumber($this->toString($result->housenumber ?? null))
+            ->setStreetName($this->toString($result->street ?? null))
+            ->setPostalCode($this->toString($result->postcode ?? null))
+            ->setLocality($this->toString($result->city ?? null))
+            ->setSubLocality($this->toString($result->suburb ?? $result->district ?? null))
+            ->setCountry($this->toString($result->country ?? null))
+            ->setCountryCode(null === $countryCode ? null : strtoupper($countryCode))
+            ->setTimezone($this->toString($result->timezone->name ?? null))
         ;
 
-        if (isset($result->lat, $result->lon)) {
-            $builder->setCoordinates($result->lat, $result->lon);
+        $latitude = $this->toFloat($result->lat ?? null);
+        $longitude = $this->toFloat($result->lon ?? null);
+        if (null !== $latitude && null !== $longitude) {
+            $builder->setCoordinates($latitude, $longitude);
         }
 
-        if (isset($result->bbox->lat1, $result->bbox->lon1, $result->bbox->lat2, $result->bbox->lon2)) {
-            $builder->setBounds($result->bbox->lat1, $result->bbox->lon1, $result->bbox->lat2, $result->bbox->lon2);
+        $south = $this->toFloat($result->bbox->lat1 ?? null);
+        $west = $this->toFloat($result->bbox->lon1 ?? null);
+        $north = $this->toFloat($result->bbox->lat2 ?? null);
+        $east = $this->toFloat($result->bbox->lon2 ?? null);
+        if (null !== $south && null !== $west && null !== $north && null !== $east) {
+            $builder->setBounds($south, $west, $north, $east);
         }
 
-        if (isset($result->state)) {
-            $builder->addAdminLevel(1, $result->state, $result->state_code ?? null);
+        $state = $this->toString($result->state ?? null);
+        if (null !== $state) {
+            $builder->addAdminLevel(1, $state, $this->toString($result->state_code ?? null));
         }
 
-        if (isset($result->county)) {
-            $builder->addAdminLevel(2, $result->county, $result->county_code ?? null);
+        $county = $this->toString($result->county ?? null);
+        if (null !== $county) {
+            $builder->addAdminLevel(2, $county, $this->toString($result->county_code ?? null));
         }
 
         /** @var GeoapifyAddress $address */
         $address = $builder->build(GeoapifyAddress::class);
 
         return $address
-            ->withId($result->place_id ?? null)
-            ->withName($result->name ?? null)
-            ->withFormattedAddress($result->formatted ?? null)
-            ->withResultType($result->result_type ?? null)
-            ->withConfidence($result->rank->confidence ?? null)
-            ->withDistance($result->distance ?? null)
-            ->withAttribution($result->datasource->attribution ?? null)
+            ->withId($this->toString($result->place_id ?? null))
+            ->withName($this->toString($result->name ?? null))
+            ->withFormattedAddress($this->toString($result->formatted ?? null))
+            ->withResultType($this->toString($result->result_type ?? null))
+            ->withConfidence($this->toFloat($result->rank->confidence ?? null))
+            ->withDistance($this->toFloat($result->distance ?? null))
+            ->withAttribution($this->toString($result->datasource->attribution ?? null))
         ;
+    }
+
+    private function toString(mixed $value): ?string
+    {
+        return \is_string($value) || \is_int($value) || \is_float($value) ? (string) $value : null;
+    }
+
+    private function toFloat(mixed $value): ?float
+    {
+        return is_numeric($value) ? (float) $value : null;
     }
 }

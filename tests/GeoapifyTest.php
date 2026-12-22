@@ -261,6 +261,121 @@ final class GeoapifyTest extends BaseTestCase
         yield 'not an object' => ['[]'];
         yield 'no results key' => ['{}'];
         yield 'results is not a list' => ['{"results":"foo"}'];
+        yield 'result is not an object' => ['{"results":["foo"]}'];
+    }
+
+    public function testUnexpectedFieldTypes(): void
+    {
+        $provider = new Geoapify($this->getMockedHttpClient('{"results":[{"housenumber":10,"street":["foo"],"lat":"1.5","lon":2,"timezone":"foo","distance":"bar"}]}'), 'key');
+
+        $results = $provider->geocodeQuery(GeocodeQuery::create('Paris'));
+
+        $address = $results->first();
+        $this->assertInstanceOf(GeoapifyAddress::class, $address);
+        $this->assertSame('10', $address->getStreetNumber());
+        $this->assertNull($address->getStreetName());
+        $this->assertSame(1.5, $address->getCoordinates()?->getLatitude());
+        $this->assertNull($address->getTimezone());
+        $this->assertNull($address->getDistance());
+    }
+
+    /**
+     * @dataProvider provideLocales
+     */
+    public function testLanguage(string $locale, ?string $expected): void
+    {
+        $provider = $this->createRecordingProvider();
+        $query = GeocodeQuery::create('Paris')->withLocale($locale);
+
+        $provider->geocodeQuery($query);
+
+        $this->assertSame($expected, $this->getRequestParameters()['lang'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string}>
+     */
+    public static function provideLocales(): iterable
+    {
+        yield 'language only' => ['FR', 'fr'];
+        yield 'with encoding' => ['fr.UTF-8', 'fr'];
+        yield 'with modifier' => ['ca@valencia', 'ca'];
+        yield 'without language' => ['_FR', null];
+        yield 'empty' => ['', null];
+    }
+
+    public function testEmptyOptionsAreOmitted(): void
+    {
+        $provider = $this->createRecordingProvider();
+        $query = GeocodeQuery::create('Paris')
+            ->withData('type', '')
+            ->withData('filter', '')
+            ->withData('bias', '');
+
+        $provider->geocodeQuery($query);
+
+        $this->assertSame(['text', 'limit', 'format', 'apiKey'], array_keys($this->getRequestParameters()));
+    }
+
+    /**
+     * @dataProvider provideInvalidOptions
+     */
+    public function testInvalidOptionType(string $name, mixed $value): void
+    {
+        $provider = new Geoapify($this->getMockedHttpClient(self::EMPTY_RESPONSE), 'key');
+        $query = GeocodeQuery::create('Paris')->withData($name, $value);
+
+        $this->expectException(InvalidArgument::class);
+        $provider->geocodeQuery($query);
+    }
+
+    /**
+     * @return iterable<string, array{string, mixed}>
+     */
+    public static function provideInvalidOptions(): iterable
+    {
+        yield 'type' => ['type', new \stdClass()];
+        yield 'filter' => ['filter', ['countrycode:fr']];
+        yield 'bias' => ['bias', ['countrycode:fr']];
+    }
+
+    public function testBoundsCrossingThe180thMeridian(): void
+    {
+        $provider = new Geoapify($this->getMockedHttpClient(self::EMPTY_RESPONSE), 'key');
+        $query = GeocodeQuery::create('Suva')->withBounds(new Bounds(-20, 170, -10, -170));
+
+        $this->expectException(InvalidArgument::class);
+        $provider->geocodeQuery($query);
+    }
+
+    /**
+     * @dataProvider provideFailedResponses
+     */
+    public function testApiKeyIsMaskedInExceptions(string $body, int $statusCode): void
+    {
+        $provider = new Geoapify($this->getMockedHttpClient($body, $statusCode), 'secret/key');
+        $exception = null;
+
+        try {
+            $provider->geocodeQuery(GeocodeQuery::create('Paris'));
+        } catch (InvalidServerResponse $exception) {
+        }
+
+        $this->assertNotNull($exception);
+        $this->assertStringContainsString('apiKey=[apikey]', $exception->getMessage());
+        $this->assertStringNotContainsString('secret', $exception->getMessage());
+        $this->assertNull($exception->getPrevious());
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
+     */
+    public static function provideFailedResponses(): iterable
+    {
+        yield 'HTTP error' => ['', 500];
+        yield 'empty body' => ['', 200];
+        yield 'invalid JSON' => ['<html>', 200];
+        yield 'invalid result' => ['{"results":["foo"]}', 200];
     }
 
     private function createRecordingProvider(): Geoapify
