@@ -40,7 +40,7 @@ See the [Geocoder PHP README file](https://github.com/geocoder-php/Geocoder/blob
 
 Pass these with `withData()`:
 
-- `type` (forward and reverse): a `Geocoder\Provider\Geoapify\Enum\Type` case or its value. `building` only works with reverse queries.
+- `type` (forward and reverse): a `Geocoder\Provider\Geoapify\Enum\Type` case or its value (`country`, `state`, `city`, `postcode`, `street`, `amenity`, `locality` or `building`). `building` only works with reverse queries. Anything else throws an `InvalidArgument` exception.
 - `filter` (forward): restricts the results, for example `countrycode:fr,be` or `circle:2.35,48.85,5000`. Query bounds are sent as a `rect` filter, unless your own filter already contains one. Bounds crossing the 180th meridian throw an `InvalidArgument` exception, because Geoapify does not support them.
 - `bias` (forward): favours some results without excluding the others, for example `proximity:2.35,48.85`.
 

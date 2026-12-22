@@ -219,25 +219,50 @@ final class GeoapifyTest extends BaseTestCase
         yield 'IPv6' => ['::ffff:88.188.221.14'];
     }
 
+    public function testGeocodeWithReverseOnlyType(): void
+    {
+        $provider = new Geoapify($this->getMockedHttpClient(self::EMPTY_RESPONSE), 'key');
+        $query = GeocodeQuery::create('Paris')->withData('type', Type::Building);
+
+        $this->expectException(InvalidArgument::class);
+        $this->expectExceptionMessage('The "building" type is only supported by reverse queries.');
+        $provider->geocodeQuery($query);
+    }
+
     /**
-     * @dataProvider provideUnsupportedTypes
+     * @dataProvider provideInvalidTypes
      */
-    public function testGeocodeUnsupportedType(string|Type $type): void
+    public function testGeocodeWithInvalidType(mixed $type): void
     {
         $provider = new Geoapify($this->getMockedHttpClient(self::EMPTY_RESPONSE), 'key');
         $query = GeocodeQuery::create('Paris')->withData('type', $type);
 
         $this->expectException(InvalidArgument::class);
+        $this->expectExceptionMessage('The "type" option must be');
         $provider->geocodeQuery($query);
     }
 
     /**
-     * @return iterable<string, array{string|Type}>
+     * @dataProvider provideInvalidTypes
      */
-    public static function provideUnsupportedTypes(): iterable
+    public function testReverseWithInvalidType(mixed $type): void
     {
-        yield 'unknown' => ['foo'];
-        yield 'reverse only' => [Type::Building];
+        $provider = new Geoapify($this->getMockedHttpClient(self::EMPTY_RESPONSE), 'key');
+        $query = ReverseQuery::fromCoordinates(48.8506, 2.3086)->withData('type', $type);
+
+        $this->expectException(InvalidArgument::class);
+        $this->expectExceptionMessage('The "type" option must be');
+        $provider->reverseQuery($query);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function provideInvalidTypes(): iterable
+    {
+        yield 'unknown value' => ['foo'];
+        yield 'not a string' => [1];
+        yield 'object' => [new \stdClass()];
     }
 
     /**
@@ -334,7 +359,6 @@ final class GeoapifyTest extends BaseTestCase
      */
     public static function provideInvalidOptions(): iterable
     {
-        yield 'type' => ['type', new \stdClass()];
         yield 'filter' => ['filter', ['countrycode:fr']];
         yield 'bias' => ['bias', ['countrycode:fr']];
     }

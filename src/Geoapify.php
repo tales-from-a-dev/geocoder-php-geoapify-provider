@@ -94,16 +94,17 @@ final class Geoapify extends AbstractHttpProvider
     private function getType(Query $query): ?Type
     {
         $type = $query->getData('type');
+        if (null === $type || '' === $type) {
+            return null;
+        }
+
         if ($type instanceof Type) {
             return $type;
         }
 
-        $type = $this->getStringOption($query, 'type');
-        if (null === $type) {
-            return null;
-        }
+        $type = \is_string($type) ? Type::tryFrom($type) : null;
 
-        return Type::tryFrom($type) ?? throw new InvalidArgument(\sprintf('The "%s" type is not supported by the Geoapify provider.', $type));
+        return $type ?? throw new InvalidArgument(\sprintf('The "type" option must be a "%s" case or one of "%s".', Type::class, implode('", "', array_column(Type::cases(), 'value'))));
     }
 
     private function getStringOption(Query $query, string $name): ?string
