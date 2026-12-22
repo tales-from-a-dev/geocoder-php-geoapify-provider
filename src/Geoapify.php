@@ -48,7 +48,7 @@ final class Geoapify extends AbstractHttpProvider
             throw new InvalidArgument('The "building" type is only supported by reverse queries.');
         }
 
-        return $this->executeQuery('search', [
+        return $this->executeQuery($this->isAutocomplete($query) ? 'autocomplete' : 'search', [
             'text' => $query->getText(),
             'limit' => $query->getLimit(),
             'lang' => $this->getLanguage($query),
@@ -89,6 +89,16 @@ final class Geoapify extends AbstractHttpProvider
     private function maskApiKey(string $text): string
     {
         return str_replace(rawurlencode($this->apiKey), '[apikey]', $text);
+    }
+
+    private function isAutocomplete(GeocodeQuery $query): bool
+    {
+        $autocomplete = $query->getData('autocomplete') ?? false;
+        if (!\is_bool($autocomplete)) {
+            throw new InvalidArgument(\sprintf('The "autocomplete" option must be a boolean, "%s" given.', get_debug_type($autocomplete)));
+        }
+
+        return $autocomplete;
     }
 
     private function getType(Query $query): ?Type

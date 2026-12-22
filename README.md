@@ -43,11 +43,16 @@ Pass these with `withData()`:
 - `type` (forward and reverse): a `Geocoder\Provider\Geoapify\Enum\Type` case or its value (`country`, `state`, `city`, `postcode`, `street`, `amenity`, `locality` or `building`). `building` only works with reverse queries. Anything else throws an `InvalidArgument` exception.
 - `filter` (forward): restricts the results, for example `countrycode:fr,be` or `circle:2.35,48.85,5000`. Query bounds are sent as a `rect` filter, unless your own filter already contains one. Bounds crossing the 180th meridian throw an `InvalidArgument` exception, because Geoapify does not support them.
 - `bias` (forward): favours some results without excluding the others, for example `proximity:2.35,48.85`.
+- `autocomplete` (forward): set it to `true` to search from partial text, for example in a search-as-you-type field. It calls the [autocomplete endpoint](https://apidocs.geoapify.com/docs/geocoding/address-autocomplete/) and works with all the options above. Anything other than a boolean throws an `InvalidArgument` exception.
 
 ```php
 $query = GeocodeQuery::create('Springfield')
     ->withData('type', 'city')
     ->withData('filter', 'countrycode:us');
+
+$query = GeocodeQuery::create('20 avenue de seg')
+    ->withData('autocomplete', true)
+    ->withData('filter', 'countrycode:fr');
 ```
 
 See the [Geoapify documentation](https://apidocs.geoapify.com/docs/geocoding/forward-geocoding/) for the full syntax.

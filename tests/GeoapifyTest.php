@@ -80,6 +80,45 @@ final class GeoapifyTest extends BaseTestCase
         $this->assertSame(['text', 'limit', 'format', 'apiKey'], array_keys($this->getRequestParameters()));
     }
 
+    /**
+     * @dataProvider provideAutocompleteOptions
+     */
+    public function testAutocompleteOption(?bool $autocomplete, string $expectedPath): void
+    {
+        $provider = $this->createRecordingProvider();
+        $query = GeocodeQuery::create('20 avenue de seg')
+            ->withLimit(3)
+            ->withLocale('fr')
+            ->withData('type', Type::Street)
+            ->withData('filter', 'countrycode:fr')
+            ->withData('bias', 'countrycode:none')
+            ->withData('autocomplete', $autocomplete);
+
+        $provider->geocodeQuery($query);
+
+        $this->assertSame($expectedPath, $this->request?->getUri()->getPath());
+        $this->assertSame([
+            'text' => '20 avenue de seg',
+            'limit' => '3',
+            'lang' => 'fr',
+            'type' => 'street',
+            'filter' => 'countrycode:fr',
+            'bias' => 'countrycode:none',
+            'format' => 'json',
+            'apiKey' => 'key',
+        ], $this->getRequestParameters());
+    }
+
+    /**
+     * @return iterable<string, array{?bool, string}>
+     */
+    public static function provideAutocompleteOptions(): iterable
+    {
+        yield 'enabled' => [true, '/v1/geocode/autocomplete'];
+        yield 'disabled' => [false, '/v1/geocode/search'];
+        yield 'null' => [null, '/v1/geocode/search'];
+    }
+
     public function testReverseRequest(): void
     {
         $provider = $this->createRecordingProvider();
@@ -361,6 +400,8 @@ final class GeoapifyTest extends BaseTestCase
     {
         yield 'filter' => ['filter', ['countrycode:fr']];
         yield 'bias' => ['bias', ['countrycode:fr']];
+        yield 'autocomplete string' => ['autocomplete', 'true'];
+        yield 'autocomplete integer' => ['autocomplete', 1];
     }
 
     public function testBoundsCrossingThe180thMeridian(): void
