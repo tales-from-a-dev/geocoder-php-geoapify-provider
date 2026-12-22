@@ -1,0 +1,43 @@
+name: provider
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  tests:
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.3', '8.4', '8.5', '8.6']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: php-setup
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+          extensions: curl, mbstring
+
+      - name: composer-validate
+        run: composer validate
+
+      - name: composer-install
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: php-cs-fixer
+        if: matrix.php-version == '8.2'
+        run: composer cs
+
+      - name: phpstan
+        run: composer analyse
+
+      - name: phpunit
+        run: composer test
